@@ -6,11 +6,32 @@ let aktualneSortowanie = { pole: null, kierunek: 1 };
 let aktualnaStrona = 1;
 const PRODUKTOW_NA_STRONE = 8;
 
+// Waluta sklepu klienta (z ustawień sklepu) - używana wszędzie tam, gdzie produkt nie ma
+// własnej, jawnie ustawionej waluty. Domyślnie USD (PLN tylko dla polskiego interfejsu).
+let walutaSklepu = null;
 const getSymbol = (waluta) => ({
     USD: '$', EUR: '€', GBP: '£', CHF: 'CHF', PLN: 'zł',
     JPY: '¥', CAD: 'C$', AUD: 'A$', SEK: 'kr', NOK: 'kr',
     DKK: 'kr', CZK: 'Kč', CNY: '¥', INR: '₹', BRL: 'R$', MXN: 'Mex$'
-}[waluta] || 'zł');
+}[String(waluta || '').toUpperCase()] || '$');
+
+// Zapis ceny zgodny ze zwyczajem waluty: $12.50, £12.50, €12.50 (symbol z przodu) albo 12.50 zł (symbol z tyłu).
+const SYMBOLE_PREFIKS = ['$', '£', '€', 'C$', 'A$', 'R$', 'Mex$', '¥', '₹'];
+function formatCena(kwota, symbol) {
+    return SYMBOLE_PREFIKS.includes(symbol) ? `${symbol}${kwota}` : `${kwota} ${symbol}`;
+}
+
+function walutaDomyslna() {
+    if (walutaSklepu && walutaSklepu !== 'AUTO') return walutaSklepu;
+    return (window.aktualnyJezyk === 'pl') ? 'PLN' : 'USD';
+}
+// Symbol waluty produktu: waluta sklepu z ustawień ma pierwszeństwo nad starym,
+// domyślnym PLN zapisanym w produkcie (dzięki temu w sklepie w USD/GBP nigdy nie widać "zł").
+function symbolProduktu(p) {
+    const w = p && p.waluta ? String(p.waluta).toUpperCase() : '';
+    if (w && w !== 'PLN' && w !== 'AUTO') return getSymbol(w);
+    return getSymbol(walutaDomyslna());
+}
 
 const apiFetch = async (url, options = {}) => {
     try {
@@ -168,13 +189,14 @@ async function wczytajKonfiguracje() {
 
     const setVal = (id, val) => { const el = document.getElementById(id); if (el && val !== undefined && val !== null && val !== '') el.value = val; };
     const platformaSelect = document.getElementById('platformaSklepu');
-    if (platformaSelect) platformaSelect.value = dane.platforma || 'woocommerce';
+    if (platformaSelect) platformaSelect.value = dane.platforma || 'shopify';
     zmienPlatformeSklepu();
+    if (dane.store_url || dane.platforma) wizKrok(dane.platforma === 'csv' ? 3 : 2);
 
     setVal('storeUrl', dane.store_url);
     setVal('consumerKey', dane.consumer_key);
     setVal('consumerSecret', dane.consumer_secret);
-    if (dane.waluta) setVal('currency', dane.waluta);
+    if (dane.waluta) { setVal('currency', dane.waluta); walutaSklepu = String(dane.waluta).toUpperCase(); }
     if (dane.rynek) setVal('marketScope', dane.rynek);
     if (dane.floor_price_procent !== undefined && dane.floor_price_procent !== null) {
         globalnyProcentFloorPrice = dane.floor_price_procent;
@@ -221,28 +243,111 @@ async function wczytajKonfiguracje() {
 // server.js), więc pole Consumer Key jest dla niej zbędne; tryb CSV nie
 // wymaga żadnych z tych pól w ogóle.
 function zmienPlatformeSklepu() {
-    const platforma = document.getElementById('platformaSklepu')?.value || 'woocommerce';
-    const grupaUrl = document.getElementById('grupaStoreUrl');
-    const grupaKey = document.getElementById('grupaConsumerKey');
-    const storeUrlEl = document.getElementById('storeUrl');
-    const secretEl = document.getElementById('consumerSecret');
-    const secretHelp = document.getElementById('consumerSecretHelp');
-    const urlHelp = document.getElementById('storeUrlHelp');
+    const platforma = document.getElementById('platformaSklepu')?.value || 'shopify';
+    const pokaz = (id, v) => { const el = document.getElementById(id); if (el) el.style.display = v ? '' : 'none'; };
+    const txt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+    const ph = (id, v) => { const el = document.getElementById(id); if (el) el.placeholder = v; };
 
-    if (grupaKey) grupaKey.style.display = (platforma === 'woocommerce') ? '' : 'none';
-    if (grupaUrl) grupaUrl.style.display = (platforma === 'csv') ? 'none' : '';
-    if (secretEl) secretEl.parentElement.style.display = (platforma === 'csv') ? 'none' : '';
+    pokaz('grupaStoreUrl', platforma !== 'csv');
+    pokaz('grupaConsumerKey', platforma === 'woocommerce');
+    pokaz('grupaConsumerSecret', platforma !== 'csv');
 
     if (platforma === 'shopify') {
-        if (storeUrlEl) storeUrlEl.placeholder = tpAuto('np. twoj-sklep.myshopify.com');
-        if (secretEl) secretEl.placeholder = tpAuto('Token dostępu Admin API');
-        if (secretHelp) secretHelp.innerText = tpAuto('Token wygenerowany w Shopify: Ustawienia > Aplikacje i kanały sprzedaży > Twórz aplikację > API Admin (uprawnienia read_products, write_products).');
-        if (urlHelp) urlHelp.innerText = tpAuto('Domena Twojego sklepu Shopify (bez https://).');
+        txt('wizTytulPolaczenia', t('wiz_connect_shopify'));
+        txt('lblStoreUrl', t('lbl_store_url')); ph('storeUrl', 'your-store.myshopify.com');
+        txt('storeUrlHelp', t('shopify_url_help'));
+        txt('lblConsumerSecret', t('lbl_admin_token')); ph('consumerSecret', 'shpat_...');
+        txt('consumerSecretHelp', t('shopify_token_help'));
     } else if (platforma === 'woocommerce') {
-        if (storeUrlEl) storeUrlEl.placeholder = tpAuto('np. https://twojsklep.pl');
-        if (secretEl) secretEl.placeholder = 'Consumer Secret (cs_...)';
-        if (secretHelp) secretHelp.innerText = t('woo_secret_help');
-        if (urlHelp) urlHelp.innerText = t('store_url_help');
+        txt('wizTytulPolaczenia', t('wiz_connect_woo'));
+        txt('lblStoreUrl', t('lbl_store_url')); ph('storeUrl', 'https://yourstore.com');
+        txt('storeUrlHelp', t('woo_url_help'));
+        txt('lblConsumerKey', t('lbl_consumer_key')); ph('consumerKey', 'ck_...');
+        txt('consumerKeyHelp', t('woo_key_help'));
+        txt('lblConsumerSecret', t('lbl_consumer_secret')); ph('consumerSecret', 'cs_...');
+        txt('consumerSecretHelp', t('woo_secret_help'));
+    }
+
+    // Tooltip "(what does this mean?)" z 3-punktową instrukcją + lista kroków pod polami.
+    const tip = document.getElementById('wizTooltip');
+    const kroki = platforma === 'shopify' ? [t('shopify_step1'), t('shopify_step2'), t('shopify_step3')]
+        : platforma === 'woocommerce' ? [t('woo_step1'), t('woo_step2'), t('woo_step3')] : [];
+    if (tip) {
+        tip.style.display = kroki.length ? '' : 'none';
+        tip.setAttribute('data-tip', kroki.map((k, i) => (i + 1) + '. ' + k).join('\n'));
+    }
+    const lista = document.getElementById('wizHowTo');
+    if (lista) lista.innerHTML = kroki.map(k => `<li>${k}</li>`).join('');
+
+    document.querySelectorAll('.platform-tab').forEach(b => b.classList.toggle('active', b.dataset.platform === platforma));
+    const wynik = document.getElementById('wizTestWynik');
+    if (wynik) { wynik.textContent = ''; wynik.className = 'wizard-test-result'; }
+    pokaz('btnTestConnection', platforma !== 'csv');
+}
+
+// ============== KREATOR POŁĄCZENIA SKLEPU (wizard) ==============
+let wizAktualnyKrok = 1;
+function wizKrok(n) {
+    const platforma = document.getElementById('platformaSklepu')?.value || 'shopify';
+    if (platforma === 'csv' && n === 2) n = 3; // CSV nie wymaga kluczy API
+    wizAktualnyKrok = n;
+    document.querySelectorAll('.wizard-panel').forEach(p => p.classList.toggle('active', Number(p.dataset.panel) === n));
+    document.querySelectorAll('.wizard-step').forEach(st => {
+        const k = Number(st.dataset.step);
+        st.classList.toggle('active', k === n);
+        st.classList.toggle('done', k < n);
+    });
+    const back = document.getElementById('wizBtnBack');
+    const next = document.getElementById('wizBtnNext');
+    if (back) back.style.visibility = n > 1 ? 'visible' : 'hidden';
+    if (next) next.style.display = n < 3 ? '' : 'none';
+}
+function wizDalej() { wizKrok(Math.min(3, wizAktualnyKrok + 1)); }
+function wizWstecz() {
+    const platforma = document.getElementById('platformaSklepu')?.value;
+    wizKrok(Math.max(1, wizAktualnyKrok - 1 - (platforma === 'csv' && wizAktualnyKrok === 3 ? 1 : 0)));
+}
+function wybierzPlatforme(platforma) {
+    const sel = document.getElementById('platformaSklepu');
+    if (sel) sel.value = platforma;
+    zmienPlatformeSklepu();
+    wizKrok(platforma === 'csv' ? 3 : 2);
+}
+
+// "Test Connection": sprawdza klucze PRZED zapisaniem konfiguracji i pokazuje liczbę produktów.
+async function testujPolaczenieSklepu() {
+    if (window.jestDemo) { pokazToast(t('demo_config_unavailable'), 'info'); return; }
+    const platforma = document.getElementById('platformaSklepu')?.value || 'shopify';
+    const storeUrl = document.getElementById('storeUrl')?.value?.trim();
+    const consumerKey = document.getElementById('consumerKey')?.value?.trim();
+    const consumerSecret = document.getElementById('consumerSecret')?.value?.trim();
+    const wynik = document.getElementById('wizTestWynik');
+    const btn = document.getElementById('btnTestConnection');
+    const ustaw = (tekst, klasa) => { if (wynik) { wynik.textContent = tekst; wynik.className = 'wizard-test-result ' + klasa; } };
+
+    const brak = platforma === 'shopify' ? (!storeUrl || !consumerSecret) : (!storeUrl || !consumerKey || !consumerSecret);
+    if (brak) { ustaw(t('woo_missing_fields_' + platforma), 'err'); return; }
+
+    if (btn) btn.disabled = true;
+    ustaw(t('wiz_testing'), 'info');
+    const data = await apiFetch('/test-polaczenia', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ platforma, storeUrl, consumerKey, consumerSecret })
+    });
+    if (btn) btn.disabled = false;
+
+    if (data?.success) {
+        let tekst = t('wiz_test_ok').replace('{n}', data.produkty);
+        if (data.waluta) {
+            tekst += ' ' + t('wiz_test_currency').replace('{c}', data.waluta);
+            const sel = document.getElementById('currency');
+            if (sel && sel.value === 'AUTO' && [...sel.options].some(o => o.value === data.waluta)) { sel.value = data.waluta; walutaSklepu = data.waluta; }
+        }
+        if (data.brakUprawnienWrite) tekst += ' ' + t('wiz_test_no_write');
+        ustaw('✓ ' + tekst, data.brakUprawnienWrite ? 'warn' : 'ok');
+    } else {
+        ustaw('✕ ' + (data?.error || t('wiz_test_fail')), 'err');
     }
 }
 
@@ -1090,7 +1195,7 @@ async function pobierzDane() {
         const walutaWybrana = document.getElementById('currency')?.value;
         const symbol = getSymbol(walutaWybrana && walutaWybrana !== 'AUTO' ? walutaWybrana : m.waluta);
 
-        const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.innerText = `${val} ${symbol}`; };
+        const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.innerText = formatCena(val, symbol); };
         setVal('val-sales-m', m.sprzedaz);
         setVal('val-profit-m', m.zysk);
         setVal('val-sales-w', w.sprzedaz);
@@ -1133,7 +1238,7 @@ function renderujKatalogZakladka() {
             <td><code>#${p.id}</code></td>
             <td><strong>${p.nazwa}</strong></td>
             <td>${p.ean || '-'}</td>
-            <td><strong>${p.twoja_cena} ${getSymbol(p.waluta)}</strong></td>
+            <td><strong>${p.twoja_cena} ${symbolProduktu(p)}</strong></td>
             <td>${p.woo_produkt_id ? `<span style="color: #34d399;">${t('catalog_active')}</span>` : `<span style="color: #94a3b8;">Tylko lokalnie</span>`}</td>
         </tr>
     `).join('');
@@ -1207,7 +1312,7 @@ function renderujTabele(produkty) {
     }
 
     tbody.innerHTML = naStronie.map(p => {
-        const symbol = getSymbol(p.waluta);
+        const symbol = symbolProduktu(p);
         const procentFloor = (p.floor_price_procent !== null && p.floor_price_procent !== undefined) ? p.floor_price_procent : globalnyProcentFloorPrice;
         const floorPrice = (p.twoja_cena * (procentFloor / 100)).toFixed(2);
         const maSugestie = p.sugerowana_cena !== null && p.sugerowana_cena !== undefined && p.sugerowana_cena !== '';
@@ -1221,14 +1326,14 @@ function renderujTabele(produkty) {
         const starsza24h = maSugestie && p.ai_ostatnio_sprawdzono
             && (Date.now() - new Date(p.ai_ostatnio_sprawdzono).getTime()) >= 24 * 60 * 60 * 1000;
         const sugestiaHtml = maSugestie
-            ? `<span style="color: ${isDanger ? '#ef4444' : '#4f46e5'}; font-weight: 700; font-size: 15px;">${p.sugerowana_cena} ${symbol}</span>
+            ? `<span class="price-sugg${isDanger ? ' danger' : ''}">${formatCena(p.sugerowana_cena, symbol)}</span>
                ${isDanger ? '<span class="margin-danger">' + tpAuto('⚠️ Poniżej Floor Price') + '</span>' : ''}
                ${cenaZmieniona ? '<div style="color:#fbbf24; font-size:11px; margin-top:2px;">' + tpAuto('⏳ nieaktualna - cena konkurencji się zmieniła') + '</div>' : ''}
                ${(cenaZmieniona || starsza24h) ? `<button class="chart-badge-btn" onclick="generujSugestieAI(${p.id}, this, true)">${tpAuto('↻ Wygeneruj od nowa')}</button>` : ''}`
             : `<button class="chart-badge-btn" onclick="generujSugestieAI(${p.id}, this)">${t('btn_generate_ai')}</button>`;
 
         const rekomendacjaHtml = p.rekomendacja
-            ? `<div class="strategy-badge" style="white-space: normal; max-width: 260px;"><span class="strategy-icon">🤖</span><span>${p.rekomendacja}</span></div>`
+            ? `<div class="strategy-badge" style="white-space: normal; max-width: 260px;"><span class="strategy-icon">🤖</span><span>${tpAuto(p.rekomendacja)}</span></div>`
             : `<span style="color: #64748b; font-size: 12px;">${t('no_suggestion')}</span>`;
 
         return `
@@ -1242,16 +1347,16 @@ function renderujTabele(produkty) {
                 </td>
                 <td>
                     <code>${p.ean || '-'}</code>
-                    <div style="font-size: 11px; color: #64748b; margin-top: 3px;">
-                        Floor Price: <strong>${floorPrice} ${symbol}</strong> (${procentFloor}%)
-                        <button onclick="edytujFloorPriceProduktu(${p.id}, ${procentFloor})" style="background:none; border:none; color:#818cf8; cursor:pointer; padding:0; margin-left:4px; font-size:11px;" title="Zmień procent Floor Price dla TEGO produktu">✏️</button>
+                    <div class="price-floor">
+                        Floor Price: <strong>${formatCena(floorPrice, symbol)}</strong> (${procentFloor}%)
+                        <button onclick="edytujFloorPriceProduktu(${p.id}, ${procentFloor})" style="background:none; border:none; color:#818cf8; cursor:pointer; padding:0; margin-left:4px; font-size:11px;" title="${tpAuto('Zmień procent Floor Price dla TEGO produktu')}">✏️</button>
                     </div>
                 </td>
-                <td><strong>${p.twoja_cena} ${symbol}</strong></td>
+                <td><span class="price-main">${formatCena(p.twoja_cena, symbol)}</span></td>
                 <td>
                     <div style="display:flex; flex-direction:column; gap:4px; align-items:flex-start;">
                         ${p.cena_konkurencji
-                            ? `<div><a href="${p.url_konkurencja || '#'}" target="_blank" style="color: #d97706; font-weight: 600; text-decoration: none;">${p.cena_konkurencji} ${symbol} ↗</a>
+                            ? `<div><a href="${p.url_konkurencja || '#'}" target="_blank" class="price-comp">${formatCena(p.cena_konkurencji, symbol)} ↗</a>
                                <button class="chart-badge-btn" onclick="pobierzCeneKonkurencji(${p.id}, this)">🔄</button></div>`
                             : p.url_konkurencja
                                 ? `<button class="chart-badge-btn" onclick="pobierzCeneKonkurencji(${p.id}, this)">🔍 ${t('fetch_price')}</button>`
@@ -1278,7 +1383,7 @@ function renderujTabele(produkty) {
                             </label>
                             <span style="font-size:10px; color:#64748b; font-weight:600; white-space:nowrap;">${t('switch_auto_pricing_label')}</span>
                         </div>
-                        ${maSugestie ? `<button class="btn-success" title="${t('btn_change_to_tip')}" onclick="akceptujCenu(${p.id})">${t('btn_change_to')} ${p.sugerowana_cena} ${symbol}</button>` : ''}
+                        ${maSugestie ? `<button class="btn-success" title="${t('btn_change_to_tip')}" onclick="akceptujCenu(${p.id})">${t('btn_change_to')} ${formatCena(p.sugerowana_cena, symbol)}</button>` : ''}
                     </div>
                 </td>
             </tr>
@@ -1696,7 +1801,7 @@ function pokazPodgladZatwierdzenia(produkty) {
     const tbody = document.getElementById('podgladZatwierdzeniaTbody');
     if (tbody) {
         tbody.innerHTML = produkty.map(p => {
-            const symbol = getSymbol(p.waluta);
+            const symbol = symbolProduktu(p);
             const stara = parseFloat(p.twoja_cena);
             const nowa = parseFloat(p.sugerowana_cena);
             const zmianaProcent = stara > 0 ? ((nowa - stara) / stara) * 100 : 0;
@@ -1996,7 +2101,7 @@ async function pobierzZamowienia() {
             <td><code>${z.numer}</code></td>
             <td>${z.klient}</td>
             <td>${z.data}</td>
-            <td><strong>${z.wartosc} ${getSymbol(z.waluta)}</strong></td>
+            <td><strong>${z.wartosc} ${getSymbol(z.waluta || walutaDomyslna())}</strong></td>
             <td>
                 <select onchange="zmienStatusZamowienia(${z.id}, this.value)" style="background:#0f172a; color:${kolorStatusu(z.status)}; border:1px solid #334155; border-radius:6px; padding:6px 10px; font-weight:600; font-size:13px;">
                     ${['Nowe','Opłacone','Do wysyłki','Wysłane','Zrealizowane','Anulowane'].map(s => `<option value="${s}" ${s === z.status ? 'selected' : ''}>${tpAuto(s)}</option>`).join('')}

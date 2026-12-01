@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="pl">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <title>PriceAI Cloud - All-in-One e-Commerce Hub & Global Repricer</title>
@@ -156,12 +156,126 @@
         .time-presets { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
         .time-preset-btn { background: #1e293b; border: 1px solid #334155; color: #cbd5e1; padding: 7px 14px; font-size: 12px; border-radius: 6px; cursor: pointer; font-weight: 600; }
         .time-preset-btn:hover, .time-preset-btn.active { background: #4f46e5; color: white; border-color: #4f46e5; }
+
+        /* ===================================================================
+           ENTERPRISE SaaS THEME (override layer): neutralne ciemne tło, brak
+           gradientów, jeden akcent, wyraźny kontrast tabel / kart KPI / przycisków.
+           =================================================================== */
+        :root {
+            --bg: #0B1220; --panel: #0F172A; --card: #121C31; --card-2: #17233B;
+            --line: #223048; --line-strong: #2E3F5E;
+            --text: #E8EDF7; --text-2: #B6C2D9; --muted: #8392AD;
+            --accent: #6366F1; --accent-hover: #4F52E0; --accent-soft: rgba(99,102,241,.14);
+            --ok: #34D399; --ok-bg: rgba(16,185,129,.14); --warn: #FBBF24; --bad: #F87171; --bad-bg: rgba(239,68,68,.14);
+            --radius: 10px;
+        }
+        body { background: var(--bg); color: var(--text); font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif; font-size: 14px; line-height: 1.5; -webkit-font-smoothing: antialiased; padding: 24px; }
+        .container { background: var(--panel); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0,0,0,.4); border-radius: 14px; padding: 28px 32px; }
+        h1 { text-align: left; color: var(--text); font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin: 0 0 4px; }
+        .subtitle { text-align: left; color: var(--muted); font-size: 14px; margin-bottom: 24px; }
+        .user-bar { background: var(--panel); border-bottom: 1px solid var(--line); padding: 10px 32px; }
+        #userBarText { color: var(--text-2) !important; }
+        #userBarTokeny { color: var(--text-2) !important; }
+
+        .hub-nav { border-bottom: 1px solid var(--line); padding-bottom: 0; gap: 4px; margin-bottom: 24px; }
+        .hub-nav-tab { background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); padding: 10px 14px; margin-bottom: -1px; box-shadow: none; }
+        .hub-nav-tab:hover { background: transparent; color: var(--text); box-shadow: none; }
+        .hub-nav-tab.active { background: transparent; color: var(--text); border-bottom-color: var(--accent); box-shadow: none; }
+
+        button { background: var(--accent); border-radius: 8px; padding: 10px 20px; font-size: 14px; font-weight: 600; letter-spacing: 0; }
+        button:hover { background: var(--accent-hover); }
+        .btn-outline, .btn-export { background: transparent; border: 1px solid var(--line-strong); color: var(--text-2); padding: 9px 16px; font-size: 13px; border-radius: 8px; }
+        .btn-outline:hover, .btn-export:hover { background: var(--card-2); border-color: var(--muted); color: var(--text); }
+        .btn-secondary { background: var(--card-2); border: 1px solid var(--line-strong); color: var(--text); padding: 7px 14px; }
+        .btn-secondary:hover { background: var(--accent); border-color: var(--accent); }
+        .btn-success { background: #059669; } .btn-success:hover { background: #047857; }
+        .filter-tab { background: transparent; border: 1px solid var(--line); color: var(--text-2); border-radius: 999px; padding: 6px 14px; }
+        .filter-tab.active, .filter-tab:hover { background: var(--accent-soft); border-color: var(--accent); color: #C7D2FE; }
+
+        /* KPI */
+        .dashboard-grid { gap: 16px; }
+        .kpi-card { background: var(--card); border: 1px solid var(--line); box-shadow: none; border-radius: var(--radius); padding: 18px 20px; }
+        .kpi-card::before { display: none; }
+        .kpi-title { color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .08em; }
+        .kpi-value { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+        .kpi-sub { color: var(--muted); font-weight: 500; }
+        .trend-up { background: var(--ok-bg); padding: 2px 7px; border-radius: 999px; } .trend-down { background: var(--bad-bg); padding: 2px 7px; border-radius: 999px; }
+
+        /* Panele / karty */
+        .config-panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+        .crawler-status-box { background: var(--panel); border: 1px solid var(--line); box-shadow: none; }
+        .crawler-title { color: var(--text); }
+        .crawler-badge { box-shadow: none; }
+        .global-toggle-row, .sync-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+        .table-toolbar { background: var(--card); border: 1px solid var(--line); }
+        .search-box, .inputs-grid input, .inputs-grid select, .wizard-fields input { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 8px; color: var(--text); box-shadow: none; padding: 10px 12px; font-size: 14px; }
+        .inputs-grid input:focus, .inputs-grid select:focus, .wizard-fields input:focus, .search-box:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); outline: none; }
+        .batch-actions-bar { background: var(--accent-soft); border: 1px solid var(--accent); }
+        .batch-actions-bar span { color: #C7D2FE; }
+        .modal-card { background: var(--card); border: 1px solid var(--line); box-shadow: 0 20px 50px rgba(0,0,0,.55); }
+        .toast { background: var(--card-2); border-color: var(--line-strong); }
+
+        /* TABELA PRODUKTÓW: czytelna hierarchia cen, marż i rekomendacji */
+        .table-container { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
+        table { border-collapse: separate; border-spacing: 0; }
+        th { background: var(--panel); color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; padding: 12px 16px; border-bottom: 1px solid var(--line-strong); position: sticky; top: 0; white-space: nowrap; }
+        td { padding: 18px 16px; border-bottom: 1px solid var(--line); color: var(--text); vertical-align: top; }
+        tbody tr:last-child td { border-bottom: none; }
+        tbody tr:hover td { background: rgba(255,255,255,.025); }
+        td strong { font-weight: 600; }
+        td code { background: var(--panel); border: 1px solid var(--line); color: var(--text-2); font-size: 12px; padding: 2px 6px; border-radius: 4px; }
+        .price-main { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; color: var(--text); }
+        .price-comp { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; color: #FBBF24; text-decoration: none; }
+        .price-sugg { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; color: #A5B4FC; }
+        .price-sugg.danger { color: var(--bad); }
+        .price-floor { font-size: 12px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
+        .price-floor strong { color: var(--text-2); font-weight: 600; }
+        .margin-danger { display: inline-block; background: var(--bad-bg); color: var(--bad); border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 600; margin-top: 6px; }
+        .strategy-badge { display: flex; align-items: flex-start; background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--accent); color: var(--text-2); font-weight: 400; font-size: 12.5px; line-height: 1.5; padding: 10px 12px; border-radius: 8px; max-width: 300px; }
+        .strategy-icon { font-size: 13px; margin-top: 1px; }
+        .chart-badge-btn { background: transparent; border: 1px solid var(--line-strong); color: var(--text-2); box-shadow: none; font-weight: 500; margin-left: 6px; margin-top: 6px; padding: 3px 9px; }
+        .chart-badge-btn:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
+        .global-toggle-row select, .global-toggle-row input[type=number], .global-toggle-row input[type=text] { background: var(--card); border: 1px solid var(--line-strong); border-radius: 8px; color: var(--text); padding: 9px 12px; font-size: 14px; }
+        .global-toggle-row select:focus, .global-toggle-row input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+        td:nth-child(2) { min-width: 230px; }
+        td:nth-child(2) .chart-badge-btn { margin-left: 0; margin-right: 6px; white-space: nowrap; }
+        .help-text, .global-toggle-sub { color: var(--muted); }
+
+        /* TOOLTIP z instrukcją krok po kroku */
+        .tooltip-icon { color: #A5B4FC; }
+        .tooltip-icon:hover::after { white-space: pre-line; width: 320px; background: var(--card-2); border: 1px solid var(--line-strong); box-shadow: 0 10px 30px rgba(0,0,0,.5); color: var(--text); }
+        .tooltip-icon:hover::before { border-top-color: var(--line-strong); }
+
+        /* KREATOR POŁĄCZENIA SKLEPU */
+        .wizard-steps { display: flex; align-items: center; gap: 10px; margin: 6px 0 22px; flex-wrap: wrap; }
+        .wizard-step { background: transparent; border: none; padding: 4px 2px; color: var(--muted); display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+        .wizard-step:hover { background: transparent; color: var(--text); }
+        .wizard-num { width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--line-strong); display: inline-flex; align-items: center; justify-content: center; font-size: 12px; background: var(--panel); }
+        .wizard-step.active { color: var(--text); } .wizard-step.active .wizard-num { background: var(--accent); border-color: var(--accent); color: #fff; }
+        .wizard-step.done .wizard-num { background: var(--ok-bg); border-color: var(--ok); color: var(--ok); }
+        .wizard-line { flex: 0 0 36px; height: 1px; background: var(--line-strong); }
+        .wizard-panel { display: none; } .wizard-panel.active { display: block; }
+        .wizard-title { font-size: 16px; font-weight: 600; margin-bottom: 14px; display: flex; align-items: center; flex-wrap: wrap; }
+        .platform-tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 10px; }
+        .platform-tab { background: var(--panel); border: 1px solid var(--line-strong); color: var(--text); text-align: left; display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border-radius: var(--radius); }
+        .platform-tab:hover { background: var(--card-2); border-color: var(--muted); }
+        .platform-tab.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent) inset; }
+        .platform-name { font-size: 15px; font-weight: 700; }
+        .platform-sub { font-size: 12px; font-weight: 400; color: var(--muted); }
+        .wizard-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+        .wizard-fields .input-group { min-width: 0; }
+        .field-label { font-size: 12px; font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
+        .wizard-howto { margin: 16px 0 6px; padding: 14px 16px 14px 34px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); color: var(--text-2); font-size: 13px; line-height: 1.7; }
+        .wizard-test-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 14px; }
+        .wizard-test-result { font-size: 13px; font-weight: 500; } .wizard-test-result.ok { color: var(--ok); } .wizard-test-result.err { color: var(--bad); } .wizard-test-result.warn { color: var(--warn); } .wizard-test-result.info { color: var(--muted); }
+        .wizard-nav { display: flex; justify-content: space-between; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
+        .wizard-panel[data-panel="3"] .import-panel { text-align: left; }
     </style>
 </head>
 <body>
     <div class="toast-container" id="toastContainer"></div>
 
-    <div id="userBar" style="display:none; background:#1e1b4b; border-bottom:1px solid #4338ca; padding:10px 30px; justify-content:space-between; align-items:center; font-size:13px;">
+    <div id="userBar" class="user-bar" style="display:none; justify-content:space-between; align-items:center; font-size:13px;">
         <span id="userBarText" style="color:#c7d2fe;"></span>
         <div style="display:flex; gap:14px; align-items:center;">
             <span id="userBarPlan" style="font-weight:700; font-size:11px; padding:3px 9px; border-radius:12px;"></span>
@@ -222,27 +336,71 @@
                     <p class="crawler-desc" data-i18n="crawler_desc"></p>
                 </div>
 
-                <div class="inputs-grid">
-                    <div class="input-group">
-                        <select id="platformaSklepu" onchange="zmienPlatformeSklepu()">
-                            <option value="woocommerce">🛒 WooCommerce</option>
-                            <option value="shopify">🛍️ Shopify</option>
-                            <option value="csv">📄 Inny system (import/eksport CSV)</option>
-                        </select>
-                        <span class="help-text">Wybierz platformę Twojego sklepu. Konkurencja może być z DOWOLNEGO sklepu, niezależnie od tego wyboru.</span>
+                <!-- KREATOR POŁĄCZENIA SKLEPU (Store Connection Wizard) -->
+                <div class="wizard" id="kreatorSklepu">
+                    <div class="wizard-steps">
+                        <button type="button" class="wizard-step active" data-step="1" onclick="wizKrok(1)"><span class="wizard-num">1</span><span data-i18n="wiz_step1"></span></button>
+                        <div class="wizard-line"></div>
+                        <button type="button" class="wizard-step" data-step="2" onclick="wizKrok(2)"><span class="wizard-num">2</span><span data-i18n="wiz_step2"></span></button>
+                        <div class="wizard-line"></div>
+                        <button type="button" class="wizard-step" data-step="3" onclick="wizKrok(3)"><span class="wizard-num">3</span><span data-i18n="wiz_step3"></span></button>
                     </div>
-                    <div class="input-group" id="grupaStoreUrl">
-                        <input type="text" id="storeUrl" data-i18n-ph="store_url_ph" placeholder="np. https://twojsklep.pl" value="" autocomplete="off">
-                        <span class="help-text" id="storeUrlHelp" data-i18n="store_url_help"></span>
+
+                    <select id="platformaSklepu" onchange="zmienPlatformeSklepu()" style="display:none;">
+                        <option value="woocommerce">WooCommerce</option>
+                        <option value="shopify">Shopify</option>
+                        <option value="csv">CSV</option>
+                    </select>
+
+                    <!-- KROK 1: platforma -->
+                    <div class="wizard-panel active" data-panel="1">
+                        <div class="wizard-title" data-i18n="wiz_choose_platform"></div>
+                        <div class="platform-tabs">
+                            <button type="button" class="platform-tab" data-platform="shopify" onclick="wybierzPlatforme('shopify')">
+                                <span class="platform-name">Shopify</span><span class="platform-sub" data-i18n="plat_shopify_sub"></span>
+                            </button>
+                            <button type="button" class="platform-tab" data-platform="woocommerce" onclick="wybierzPlatforme('woocommerce')">
+                                <span class="platform-name">WooCommerce</span><span class="platform-sub" data-i18n="plat_woo_sub"></span>
+                            </button>
+                            <button type="button" class="platform-tab" data-platform="csv" onclick="wybierzPlatforme('csv')">
+                                <span class="platform-name" data-i18n="plat_csv"></span><span class="platform-sub" data-i18n="plat_csv_sub"></span>
+                            </button>
+                        </div>
+                        <span class="help-text" data-i18n="wiz_platform_note"></span>
                     </div>
-                    <div class="input-group" id="grupaConsumerKey">
-                        <input type="text" id="consumerKey" data-i18n-ph="api_key_ph" placeholder="Consumer Key (ck_...)" value="" autocomplete="off" name="woo_consumer_key_field">
-                        <span class="help-text" id="consumerKeyHelp" data-i18n="api_key_help"></span>
+
+                    <!-- KROK 2: dane połączenia -->
+                    <div class="wizard-panel" data-panel="2">
+                        <div class="wizard-title"><span id="wizTytulPolaczenia"></span>
+                            <span class="tooltip-icon tooltip-steps" id="wizTooltip" data-i18n="co_to_znaczy"></span>
+                        </div>
+                        <div class="wizard-fields">
+                            <div class="input-group" id="grupaStoreUrl">
+                                <label class="field-label" for="storeUrl" id="lblStoreUrl"></label>
+                                <input type="text" id="storeUrl" placeholder="" value="" autocomplete="off">
+                                <span class="help-text" id="storeUrlHelp"></span>
+                            </div>
+                            <div class="input-group" id="grupaConsumerKey">
+                                <label class="field-label" for="consumerKey" id="lblConsumerKey"></label>
+                                <input type="text" id="consumerKey" placeholder="ck_..." value="" autocomplete="off" name="woo_consumer_key_field">
+                                <span class="help-text" id="consumerKeyHelp"></span>
+                            </div>
+                            <div class="input-group" id="grupaConsumerSecret">
+                                <label class="field-label" for="consumerSecret" id="lblConsumerSecret"></label>
+                                <input type="password" id="consumerSecret" placeholder="" value="" autocomplete="new-password" name="woo_secret_field_xk92">
+                                <span class="help-text" id="consumerSecretHelp"></span>
+                            </div>
+                        </div>
+                        <ol class="wizard-howto" id="wizHowTo"></ol>
+                        <div class="wizard-test-row">
+                            <button type="button" class="btn-outline" id="btnTestConnection" onclick="testujPolaczenieSklepu()" data-i18n="wiz_test_btn"></button>
+                            <span class="wizard-test-result" id="wizTestWynik" role="status"></span>
+                        </div>
                     </div>
-                    <div class="input-group">
-                        <input type="text" id="consumerSecret" data-i18n-ph="woo_secret_ph" placeholder="Consumer Secret (cs_...)" value="" autocomplete="off" name="woo_secret_field_xk92">
-                        <span class="help-text" id="consumerSecretHelp" data-i18n="woo_secret_help"></span>
-                    </div>
+
+                    <!-- KROK 3: ustawienia cen -->
+                    <div class="wizard-panel" data-panel="3">
+                        <div class="inputs-grid">
                     <div class="input-group">
                         <select id="marketScope" onchange="pobierzDane()">
                             <option value="GLOBAL">🌐 Pełny Zasięg Globalny (Wszystkie Rynki Światowe)</option>
@@ -274,8 +432,7 @@
                         </select>
                         <span class="help-text" data-i18n="currency_help"></span>
                     </div>
-                </div>
-
+                        </div>
                 <div class="inputs-grid" style="margin-top: 15px;">
                     <input type="hidden" id="autoRepriceTime" value="06:00">
                     <div class="input-group" style="grid-column: 1 / -1;">
@@ -369,6 +526,13 @@
 
                 <div class="import-panel">
                     <button id="btn-sync" data-i18n="btn_save_config" onclick="importOferty()"></button>
+                </div>
+                    </div>
+
+                    <div class="wizard-nav">
+                        <button type="button" class="btn-outline" id="wizBtnBack" onclick="wizWstecz()" data-i18n="wiz_back" style="visibility:hidden;"></button>
+                        <button type="button" id="wizBtnNext" onclick="wizDalej()" data-i18n="wiz_next"></button>
+                    </div>
                 </div>
                 </div>
             </div>

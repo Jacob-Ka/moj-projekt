@@ -802,8 +802,10 @@ db.run(`ALTER TABLE konfiguracja ADD COLUMN global_auto_pricing INTEGER DEFAULT 
 // bezpieczne do uruchamiania przy każdym starcie serwera (no-op, gdy nic do
 // naprawy). Konfiguracja integracji (wybór użytkownika "Auto-Detekcja") NIE
 // jest tu ruszana - to osobne pole, które steruje przyszłymi importami.
-db.run(`UPDATE globalne_produkty SET waluta = 'PLN' WHERE waluta = 'AUTO' OR waluta IS NULL OR waluta = ''`, (err) => {
-    if (err) console.error('Migracja waluty AUTO -> PLN:', err.message);
+db.run(`UPDATE globalne_produkty SET waluta = COALESCE(
+        (SELECT UPPER(k.waluta) FROM konfiguracja k WHERE k.user_id = globalne_produkty.user_id AND k.waluta IS NOT NULL AND k.waluta NOT IN ('', 'AUTO')), 'USD')
+        WHERE waluta = 'AUTO' OR waluta IS NULL OR waluta = ''`, (err) => {
+    if (err) console.error('Migracja waluty AUTO -> waluta sklepu:', err.message);
 });
 // tryb_cenowy: sposób wyliczania sugestii cenowej - 'AI' (domyślnie, jak
 // dotychczas, pełna analiza modelem językowym) albo prosta, darmowa reguła
@@ -871,6 +873,7 @@ db.run(`ALTER TABLE historia_cen_konkurencji ADD COLUMN wszystkie_kandydaci_json
     ['globalne_produkty', 'dostepnosc_konkurencji TEXT'],
     ['globalne_produkty', 'monitoring_sprawdzono TEXT'],
     ['globalne_produkty', 'ostatnia_auto_zmiana_ceny TEXT'],
+    ['konfiguracja', 'jezyk TEXT'],
     ['users', 'api_key_hash TEXT'],
     ['users', 'api_key_podglad TEXT']
 ].forEach(([tabela, definicja]) => {
@@ -1128,6 +1131,40 @@ app.post('/api/powiadomienia/wszystkie-przeczytane', wymagajSesji, (req, res) =>
 // Każdy gość DEMO ma user_id = "guest_<losowy-identyfikator>" - dane są
 // odizolowane od reszty i naturalnie "znikają" (nowa sesja = nowy gość),
 // bo ciasteczko sesji nie ma maxAge (kończy się z zamknięciem przeglądarki).
+// Zapamiętuje język interfejsu użytkownika (z ciasteczka), żeby zadania w tle
+// (monitoring, auto-zmiana cen) generowały rekomendacje w jego języku.
+const zapamietanyJezykUzytkownika = new Map();
+function zapamietajJezykUzytkownika(req, res, next) {
+    try {
+        const uid = req.session && req.session.userId;
+        if (uid && !req.session.isGuest) {
+            const j = jezykZZadania(req);
+            if (zapamietanyJezykUzytkownika.get(uid) !== j) {
+                zapamietanyJezykUzytkownika.set(uid, j);
+                db.run(`UPDATE konfiguracja SET jezyk = ? WHERE user_id = ?`, [j, uid], () => {});
+            }
+        }
+    } catch (e) { /* język to wygoda, nie krytyczna funkcja */ }
+    next();
+}
+app.use('/api', zapamietajJezykUzytkownika);
+async function jezykUzytkownika(userId) {
+    try {
+        const r = await dbGetAsync(`SELECT jezyk FROM konfiguracja WHERE user_id = ?`, [userId]);
+        return (r && r.jezyk) || 'en';
+    } catch (e) { return 'en'; }
+}
+
+const WALUTY_SKLEPU = ['PLN', 'USD', 'EUR', 'GBP', 'CHF', 'CAD', 'AUD', 'SEK', 'NOK', 'DKK', 'CZK', 'JPY', 'CNY', 'INR', 'BRL', 'MXN'];
+// Waluta nowego rekordu: jawny wybór > waluta sklepu z ustawień > USD (nigdy sztywne PLN).
+function walutaZWyboru(...kandydaci) {
+    for (const k of kandydaci) {
+        const w = String(k || '').toUpperCase();
+        if (WALUTY_SKLEPU.includes(w)) return w;
+    }
+    return 'USD';
+}
+
 function wymagajSesji(req, res, next) {
     if (!req.session.userId) {
         return res.status(401).json({ success: false, error: 'Musisz się zalogować lub uruchomić DEMO.' });
@@ -1466,7 +1503,7 @@ app.post('/api/demo/start', (req, res) => {
         `INSERT INTO globalne_produkty (user_id, nazwa, ean, waluta, twoja_cena, url_konkurencja, cena_konkurencji, sugerowana_cena, rekomendacja, data)
          VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`
     );
-    const jezykDemo = ['pl', 'en', 'es', 'de', 'fr'].includes(req.body && req.body.jezyk) ? req.body.jezyk : 'pl';
+    const jezykDemo = ['pl', 'en', 'es', 'de', 'fr'].includes(req.body && req.body.jezyk) ? req.body.jezyk : 'en';
     const DEMO_DANE = {
         pl: { loc: 'pl-PL', w: 'PLN', p: [['Przykładowy Rower Miejski (DEMO)', '2400.00', '2350.00'], ['Przykładowe Słuchawki Bezprzewodowe (DEMO)', '249.00', '229.00']] },
         en: { loc: 'en-US', w: 'USD', p: [['Sample City Bike (DEMO)', '599.00', '589.00'], ['Sample Wireless Headphones (DEMO)', '129.00', '119.00']] },
@@ -2487,7 +2524,7 @@ async function detectStoreContext(userId, req) {
     }
 
     // Krok 3: ostateczny, sztywny fallback - funkcja nigdy nie zwraca pustki.
-    return { targetCountry: 'pl', targetCurrency: 'PLN', zrodlo: 'domyslne' };
+    return { targetCountry: 'us', targetCurrency: 'USD', zrodlo: 'domyslne' };
 }
 
 // Wspólna logika importu/synchronizacji z WooCommerce - używana zarówno przy
@@ -2507,8 +2544,8 @@ async function wykonajImportZPlatformy(userId, platforma, storeUrl, consumerKey,
     let waluta = walutaWybrana;
     if (!waluta || waluta === 'AUTO') {
         waluta = platforma === 'shopify'
-            ? (await pobierzWaluteSklepuShopify(storeUrl, consumerSecret)) || 'PLN'
-            : (await pobierzWaluteSklepu(storeUrl, consumerKey, consumerSecret)) || 'PLN';
+            ? (await pobierzWaluteSklepuShopify(storeUrl, consumerSecret)) || 'USD'
+            : (await pobierzWaluteSklepu(storeUrl, consumerKey, consumerSecret)) || 'USD';
     }
 
     const produktyZewnetrzne = platforma === 'shopify'
@@ -2537,7 +2574,7 @@ async function wykonajImportZPlatformy(userId, platforma, storeUrl, consumerKey,
         await dbRunAsync(
             `INSERT INTO globalne_produkty (user_id, nazwa, ean, waluta, twoja_cena, cena_bazowa, url_konkurencja, cena_konkurencji, sugerowana_cena, rekomendacja, data, woo_produkt_id, auto_pricing)
              VALUES (?, ?, ?, ?, ?, ?, '', NULL, NULL, NULL, ?, ?, ?)`,
-            [userId, p.name, ean, waluta || 'PLN', cena, cena, dzis, p.id, autoPricingDomyslnie ? 1 : 0]
+            [userId, p.name, ean, waluta || 'USD', cena, cena, dzis, p.id, autoPricingDomyslnie ? 1 : 0]
         );
         zaimportowano++;
     }
@@ -2601,6 +2638,63 @@ async function wykonajImportZPlatformy(userId, platforma, storeUrl, consumerKey,
         zamowienia_zaktualizowano: zamowieniaWynik.zaktualizowano
     };
 }
+
+// "Test Connection" w kreatorze podłączania sklepu: weryfikuje klucze PRZED zapisaniem
+// konfiguracji i zwraca liczbę znalezionych produktów (oraz walutę sklepu, jeśli się da).
+app.post('/api/test-polaczenia', wymagajSesji, async (req, res) => {
+    if (req.session.isGuest) {
+        return res.status(403).json({ success: false, error: 'Konto DEMO nie może podłączyć prawdziwego sklepu - załóż darmowe konto, żeby korzystać z tej funkcji.' });
+    }
+    const { platforma, storeUrl, consumerKey, consumerSecret } = req.body || {};
+    const url = String(storeUrl || '').trim();
+    if (platforma !== 'shopify' && platforma !== 'woocommerce') {
+        return res.status(400).json({ success: false, error: 'Wybierz platformę: Shopify albo WooCommerce.' });
+    }
+    if (!url || !consumerSecret || (platforma === 'woocommerce' && !consumerKey)) {
+        return res.status(400).json({ success: false, error: platforma === 'shopify' ? 'Podaj domenę sklepu Shopify i token dostępu Admin API.' : 'Podaj adres sklepu, Consumer Key i Consumer Secret.' });
+    }
+    try {
+        if (platforma === 'shopify') {
+            const domena = url.replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+            if (!czyUrlBezpieczny(`https://${domena}`)) return res.status(400).json({ success: false, error: 'Nieprawidłowy adres sklepu.' });
+            const naglowki = { 'X-Shopify-Access-Token': String(consumerSecret).trim() };
+            let r;
+            try { r = await fetch(`https://${domena}/admin/api/2024-01/products/count.json`, { headers: naglowki }); }
+            catch (e) { return res.status(400).json({ success: false, error: 'Nie udało się połączyć ze sklepem Shopify. Sprawdź czy domena jest poprawna (np. twoj-sklep.myshopify.com).' }); }
+            if (r.status === 401 || r.status === 403) return res.status(400).json({ success: false, error: 'Nieprawidłowy token dostępu Shopify Admin API albo brak uprawnienia read_products.' });
+            if (r.status === 404) return res.status(400).json({ success: false, error: 'Nie znaleziono sklepu Shopify pod tym adresem.' });
+            if (!r.ok) return res.status(400).json({ success: false, error: `Shopify API zwróciło błąd ${r.status}.` });
+            const dane = await r.json().catch(() => ({}));
+            let brakWrite = false;
+            try {
+                const rs = await fetch(`https://${domena}/admin/oauth/access_scopes.json`, { headers: naglowki });
+                if (rs.ok) {
+                    const ds = await rs.json();
+                    brakWrite = !(ds.access_scopes || []).some(x => x.handle === 'write_products');
+                }
+            } catch (e) { /* uprawnienia to dodatkowa informacja, nie warunek testu */ }
+            const waluta = await pobierzWaluteSklepuShopify(domena, String(consumerSecret).trim());
+            return res.json({ success: true, produkty: Number(dane.count) || 0, waluta: waluta || null, brakUprawnienWrite: brakWrite });
+        }
+
+        // WooCommerce
+        const baza = (/^https?:\/\//i.test(url) ? url : `https://${url}`).replace(/\/+$/, '');
+        if (!czyUrlBezpieczny(baza)) return res.status(400).json({ success: false, error: 'Nieprawidłowy adres sklepu.' });
+        const auth = 'Basic ' + Buffer.from(`${String(consumerKey).trim()}:${String(consumerSecret).trim()}`).toString('base64');
+        let r;
+        try { r = await fetch(`${baza}/wp-json/wc/v3/products?per_page=1`, { headers: { Authorization: auth } }); }
+        catch (e) { return res.status(400).json({ success: false, error: 'Nie udało się połączyć z podanym adresem sklepu. Sprawdź czy adres jest poprawny (np. https://twojsklep.pl) i czy sklep jest uruchomiony.' }); }
+        if (r.status === 401) return res.status(400).json({ success: false, error: 'Nieprawidłowy Consumer Key/Secret, albo sklep wymaga połączenia przez https:// (sprawdź adres sklepu).' });
+        if (r.status === 404) return res.status(400).json({ success: false, error: 'Nie znaleziono WooCommerce REST API pod tym adresem - sprawdź czy WooCommerce jest zainstalowane i adres sklepu jest poprawny.' });
+        if (!r.ok) return res.status(400).json({ success: false, error: `WooCommerce API zwróciło błąd ${r.status}.` });
+        const lacznie = parseInt(r.headers.get('x-wp-total') || '', 10);
+        const lista = await r.json().catch(() => []);
+        const waluta = await pobierzWaluteSklepu(baza, String(consumerKey).trim(), String(consumerSecret).trim());
+        return res.json({ success: true, produkty: isNaN(lacznie) ? (Array.isArray(lista) ? lista.length : 0) : lacznie, waluta: waluta || null, brakUprawnienWrite: false });
+    } catch (e) {
+        return res.status(500).json({ success: false, error: 'Nie udało się przetestować połączenia. Spróbuj ponownie.' });
+    }
+});
 
 app.post('/api/import-oferty', wymagajSesji, async (req, res) => {
     if (req.session.isGuest) {
@@ -2993,13 +3087,14 @@ app.post('/api/produkty', wymagajSesji, (req, res) => {
             // zapisanego globalnego przełącznika w konfiguracji (jeśli istnieje) -
             // bezpiecznie WYŁĄCZONY, jeśli konfiguracja jeszcze nie istnieje
             // (patrz komentarz przy autoPricingWartosc wyżej w pliku).
-            db.get(`SELECT global_auto_pricing FROM konfiguracja WHERE user_id = ?`, [userId], (errKonf, konf) => {
+            db.get(`SELECT global_auto_pricing, waluta FROM konfiguracja WHERE user_id = ?`, [userId], (errKonf, konf) => {
                 const autoPricing = (konf && konf.global_auto_pricing === 1) ? 1 : 0;
+                const walutaProduktu = walutaZWyboru(waluta, konf && konf.waluta);
 
                 db.run(
                     `INSERT INTO globalne_produkty (user_id, nazwa, ean, waluta, twoja_cena, cena_bazowa, url_konkurencja, cena_konkurencji, sugerowana_cena, rekomendacja, data, kraj, auto_pricing)
                      VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)`,
-                    [userId, nazwa, ean || '', waluta || 'PLN', twoja_cena, twoja_cena, url_konkurencja || '', cena_konkurencji || '', new Date().toLocaleDateString('pl-PL'), kraj || '', autoPricing],
+                    [userId, nazwa, ean || '', walutaProduktu, twoja_cena, twoja_cena, url_konkurencja || '', cena_konkurencji || '', new Date().toLocaleDateString('pl-PL'), kraj || '', autoPricing],
                     function (err) {
                         if (err) return res.status(500).json({ success: false, error: 'Błąd zapisu produktu.' });
                         res.json({ success: true, id: this.lastID });
@@ -4111,35 +4206,33 @@ async function pobierzOfertyZGoogleShopping(nazwaProduktu, waluta, krajOverride,
 
 async function wybierzNajlepszaOferteAI(nazwaProduktu, oferty, jezyk, twojaCena, waluta, zrodloWyszukiwania) {
     const jezykOpis = nazwaJezyka(jezyk);
-    const listaOfert = oferty.map((o, i) => `${i + 1}. ${o.tytul} | Cena: ${o.cena} | Sklep: ${o.sklep}`).join('\n');
+    const listaOfert = oferty.map((o, i) => `${i + 1}. ${o.tytul} | Price: ${o.cena} | Store: ${o.sklep}`).join('\n');
     const infoOZrodle = zrodloWyszukiwania === 'EAN'
-        ? 'Poniższe wyniki pochodzą z wyszukiwania po dokładnym kodzie EAN produktu, więc powinny dotyczyć dokładnie tego samego produktu (mimo to nadal sprawdź warunki poniżej - EAN też bywa źle przypisany przez sklep).'
-        : 'Poniższe wyniki pochodzą z wyszukiwania po nazwie produktu (nie znaleziono/nie użyto kodu EAN), więc dopasowanie jest mniej pewne - bądź bardziej rygorystyczny.';
-    // Podajemy AI realny punkt odniesienia (Twoją własną cenę) zamiast prosić
-    // je o zgadywanie "z pamięci", czy cena jest realistyczna - model nie zna
-    // aktualnych cen rynkowych z dokładnością do dnia, ale potrafi dobrze
-    // ocenić, czy oferta jest sensowna WZGLĘDEM podanej ceny referencyjnej.
-    const referencja = twojaCena ? `Twoja własna, aktualna cena tego produktu to ${twojaCena} ${waluta || ''}. Prawdziwa oferta konkurencji na TEN SAM produkt zwykle mieści się w rozsądnym zakresie wokół tej ceny (typowo 0.5x - 2x) - jeśli którakolwiek oferta jest kilkukrotnie (np. 10x lub więcej) tańsza lub droższa niż Twoja cena, to niemal na pewno NIE jest to ten sam produkt, tylko coś innego (akcesorium, część, rata abonamentu, zestaw, pomyłka w danych źródła), NAWET jeśli tytuł oferty wygląda na pasujący.` : '';
+        ? 'The results below come from a search by the product\'s exact EAN code, so they should refer to exactly the same product (still check the conditions below - EANs are sometimes mis-assigned by stores).'
+        : 'The results below come from a search by product name (no EAN was found or used), so the match is less certain - be stricter.';
+    // We give the AI a real reference point (the customer's own price) instead of asking it
+    // to guess from memory whether a price is realistic.
+    const referencja = twojaCena ? `Your own current price for this product is ${twojaCena} ${waluta || ''}. A genuine competitor offer for the SAME product usually falls in a reasonable range around this price (typically 0.5x - 2x). If an offer is several times (e.g. 10x or more) cheaper or more expensive than your price, it is almost certainly NOT the same product (an accessory, part, subscription instalment, bundle or a data error at the source), EVEN IF the title looks like a match.` : '';
 
-    const prompt = `Szukamy ceny konkurencji dla produktu: "${nazwaProduktu}".
+    const prompt = `We are looking for a competitor price for the product: "${nazwaProduktu}".
 ${infoOZrodle}
 ${referencja}
 
-Znalezione oferty w internecie:
+Offers found online:
 ${listaOfert}
 
-Wybierz JEDNĄ ofertę, która NAJLEPIEJ odpowiada dokładnie temu samemu produktowi. Zanim wybierzesz, sprawdź KAŻDĄ z poniższych rzeczy:
-1. Czy to dokładnie ten sam model/wariant (nie inny rozmiar dysku, kolor, wersja)?
-2. Czy tytuł oferty NIE wskazuje, że to akcesorium, etui, folia, zamiennik, część zamienna, rata/abonament albo zestaw z czymś dodatkowym, a nie sam produkt główny?
-3. Czy cena mieści się w rozsądnym zakresie względem podanej ceny referencyjnej (patrz wyżej) - rażąco niższa lub wyższa cena oznacza, że to prawdopodobnie NIE jest ten sam produkt, nawet jeśli tytuł zawiera pasującą nazwę.
-4. Czy tytuł oferty NIE wskazuje, że to produkt UŻYWANY, powystawowy, poleasingowy, odnowiony/refurbished albo z outletu - porównujemy WYŁĄCZNIE ceny produktów NOWYCH, chyba że nazwa Twojego produktu sama wprost mówi inaczej.
+Choose ONE offer that BEST matches exactly the same product. Before choosing, check EACH of the following:
+1. Is it exactly the same model/variant (not a different storage size, colour or version)?
+2. Does the offer title NOT indicate an accessory, case, screen protector, replacement, spare part, instalment/subscription, or a bundle with extras instead of the main product itself?
+3. Is the price within a reasonable range of the reference price above - a drastically lower or higher price probably means it is NOT the same product, even if the title contains a matching name.
+4. Does the title NOT indicate a USED, ex-display, ex-lease, refurbished or outlet product - we compare prices of NEW products ONLY, unless your product's own name explicitly says otherwise.
 
-Jeśli żadna oferta nie spełnia WSZYSTKICH czterech warunków, zwróć numer -1 - lepiej nie wybrać niczego niż wybrać błędnie.
+If no offer meets ALL four conditions, return number -1 - it is better to choose nothing than to choose wrongly.
 
-Dodatkowo wypisz w polu "wszystkie" numery WSZYSTKICH ofert (razem z wybraną), które spełniają te same cztery warunki, czyli dotyczą tego samego, nowego produktu. Każdy sklep wymieniaj co najwyżej raz. Ta lista posłuży do obliczenia mediany cen rynkowych, więc bądź rygorystyczny - lepiej pominąć wątpliwą ofertę niż ją dodać.
+Additionally, list in the "wszystkie" field the numbers of ALL offers (including the chosen one) that meet the same four conditions, i.e. that refer to the same new product. List each store at most once. This list is used to compute the median market price, so be strict - it is better to leave out a doubtful offer than to add it.
 
-Przeanalizuj to W MYŚLACH, ale w odpowiedzi NIE PISZ żadnego rozumowania ani wyjaśnień poza samym wynikiem. Twoja odpowiedź musi składać się WYŁĄCZNIE z jednego obiektu JSON, bez żadnego tekstu przed ani po nim:
-{"numer": liczba, "wszystkie": [liczby], "uzasadnienie": "BARDZO KRÓTKIE uzasadnienie (maks. 15 słów) w języku ${jezykOpis}"}`;
+Analyse this IN YOUR HEAD, but do NOT write any reasoning or explanations in the reply beyond the result itself. Your reply must consist ONLY of a single JSON object, with no text before or after it:
+{"numer": number, "wszystkie": [numbers], "uzasadnienie": "VERY SHORT rationale (max 15 words) in ${jezykOpis}"}`;
 
     return await wywolajAnthropic(prompt, 1000);
 }
@@ -4366,7 +4459,7 @@ app.post('/api/produkty/:id/znajdz-konkurencje-automatycznie', wymagajSesji, lim
         return res.status(500).json({ success: false, error: 'Brak klucza ANTHROPIC_API_KEY w pliku .env.' });
     }
     const { id } = req.params;
-    const jezyk = req.body.jezyk || 'pl';
+    const jezyk = req.body.jezyk || jezykZZadania(req);
 
     let produkt;
     try {
@@ -4757,8 +4850,8 @@ app.get('/api/statystyki', wymagajSesji, async (req, res) => {
         ]);
 
         const wynik = [
-            { okres: 'miesiac', waluta: konfiguracja.waluta || 'PLN', sprzedaz: miesiac.sprzedaz, zysk: miesiac.zysk, poprzedni_sprzedaz: poprzedniMiesiac.sprzedaz, poprzedni_zysk: poprzedniMiesiac.zysk },
-            { okres: 'tydzien', waluta: konfiguracja.waluta || 'PLN', sprzedaz: tydzien.sprzedaz, zysk: tydzien.zysk, poprzedni_sprzedaz: poprzedniTydzien.sprzedaz, poprzedni_zysk: poprzedniTydzien.zysk }
+            { okres: 'miesiac', waluta: walutaZWyboru(konfiguracja.waluta), sprzedaz: miesiac.sprzedaz, zysk: miesiac.zysk, poprzedni_sprzedaz: poprzedniMiesiac.sprzedaz, poprzedni_zysk: poprzedniMiesiac.zysk },
+            { okres: 'tydzien', waluta: walutaZWyboru(konfiguracja.waluta), sprzedaz: tydzien.sprzedaz, zysk: tydzien.zysk, poprzedni_sprzedaz: poprzedniTydzien.sprzedaz, poprzedni_zysk: poprzedniTydzien.zysk }
         ];
         cacheStatystyk.set(userId, { dane: wynik, wygasa: Date.now() + TTL_CACHE_STATYSTYK_MS });
         res.json(wynik);
@@ -4785,7 +4878,7 @@ function czyMoznaUzycCache(produkt, wymus = false) {
 }
 
 function nazwaJezyka(jezyk) {
-    return { pl: 'polskim', en: 'English', es: 'español', de: 'Deutsch', fr: 'français' }[jezyk] || 'polskim';
+    return { pl: 'Polish', en: 'English', es: 'Spanish', de: 'German', fr: 'French' }[jezyk] || 'English';
 }
 
 // ============== FLOOR PRICE - KONFIGUROWALNY PROCENT (nie sztywne 75%) ==============
@@ -4819,7 +4912,39 @@ function obliczFloorPrice(produkt, konfiguracja) {
 // Zwraca { sugerowana_cena, uzasadnienie } tak samo jak funkcje AI poniżej,
 // żeby dało się ich używać zamiennie w tych samych miejscach kodu - ALBO
 // null, jeśli reguły nie da się policzyć (np. brak znanej ceny konkurencji).
-function obliczCeneRegulowa(produkt, tryb, wartosc, konfiguracja) {
+const OPISY_REGUL = {
+    procent: {
+        pl: (p, c, w) => `Reguła: ${p}% poniżej ceny konkurencji (${c} ${w}).`,
+        en: (p, c, w) => `Rule: ${p}% below the competitor price (${c} ${w}).`,
+        es: (p, c, w) => `Regla: ${p} % por debajo del precio de la competencia (${c} ${w}).`,
+        de: (p, c, w) => `Regel: ${p} % unter dem Wettbewerberpreis (${c} ${w}).`,
+        fr: (p, c, w) => `Règle : ${p} % en dessous du prix du concurrent (${c} ${w}).`
+    },
+    kwota: {
+        pl: (k, c, w) => `Reguła: ${k} ${w} poniżej ceny konkurencji (${c} ${w}).`,
+        en: (k, c, w) => `Rule: ${k} ${w} below the competitor price (${c} ${w}).`,
+        es: (k, c, w) => `Regla: ${k} ${w} por debajo del precio de la competencia (${c} ${w}).`,
+        de: (k, c, w) => `Regel: ${k} ${w} unter dem Wettbewerberpreis (${c} ${w}).`,
+        fr: (k, c, w) => `Règle : ${k} ${w} en dessous du prix du concurrent (${c} ${w}).`
+    },
+    dopasuj: {
+        pl: (c, w) => `Reguła: dopasowanie do ceny konkurencji (${c} ${w}).`,
+        en: (c, w) => `Rule: match the competitor price (${c} ${w}).`,
+        es: (c, w) => `Regla: igualar el precio de la competencia (${c} ${w}).`,
+        de: (c, w) => `Regel: Anpassung an den Wettbewerberpreis (${c} ${w}).`,
+        fr: (c, w) => `Règle : alignement sur le prix du concurrent (${c} ${w}).`
+    },
+    floor: {
+        pl: (f, w) => ` Ograniczono do Floor Price (${f} ${w}), żeby nie zejść poniżej minimalnej marży.`,
+        en: (f, w) => ` Limited to the Floor Price (${f} ${w}) to stay above the minimum margin.`,
+        es: (f, w) => ` Limitado al Floor Price (${f} ${w}) para no bajar del margen mínimo.`,
+        de: (f, w) => ` Auf den Floor Price (${f} ${w}) begrenzt, um die Mindestmarge nicht zu unterschreiten.`,
+        fr: (f, w) => ` Limité au Floor Price (${f} ${w}) pour rester au-dessus de la marge minimale.`
+    }
+};
+
+function obliczCeneRegulowa(produkt, tryb, wartosc, konfiguracja, jezyk) {
+    const J = OPISY_REGUL.procent[jezyk] ? jezyk : 'en';
     const twojaCena = parseFloat(produkt.twoja_cena);
     const cenaKonkurencji = produkt.cena_konkurencji ? parseFloat(produkt.cena_konkurencji) : null;
     const floorPrice = obliczFloorPrice(produkt, konfiguracja);
@@ -4830,22 +4955,22 @@ function obliczCeneRegulowa(produkt, tryb, wartosc, konfiguracja) {
     if (tryb === 'PROCENT_PONIZEJ_KONKURENCJI') {
         const procent = (typeof wartosc === 'number' && wartosc > 0) ? wartosc : 5;
         sugerowana = cenaKonkurencji * (1 - procent / 100);
-        opis = `Reguła: ${procent}% poniżej ceny konkurencji (${cenaKonkurencji.toFixed(2)} ${produkt.waluta}).`;
+        opis = OPISY_REGUL.procent[J](procent, cenaKonkurencji.toFixed(2), produkt.waluta);
     } else if (tryb === 'KWOTA_PONIZEJ_KONKURENCJI') {
         // Stała kwota w walucie produktu, np. $0.50 taniej niż najtańszy rywal.
         const kwota = (typeof wartosc === 'number' && wartosc > 0) ? wartosc : 0.5;
         sugerowana = Math.round((cenaKonkurencji - kwota) * 100) / 100;
-        opis = `Reguła: ${kwota.toFixed(2)} ${produkt.waluta} poniżej ceny konkurencji (${cenaKonkurencji.toFixed(2)} ${produkt.waluta}).`;
+        opis = OPISY_REGUL.kwota[J](kwota.toFixed(2), cenaKonkurencji.toFixed(2), produkt.waluta);
     } else if (tryb === 'DOPASUJ_KONKURENCJE') {
         sugerowana = cenaKonkurencji;
-        opis = `Reguła: dopasowanie do ceny konkurencji (${cenaKonkurencji.toFixed(2)} ${produkt.waluta}).`;
+        opis = OPISY_REGUL.dopasuj[J](cenaKonkurencji.toFixed(2), produkt.waluta);
     } else {
         return null; // nieznany tryb - wywołujący powinien wrócić do AI
     }
 
     if (sugerowana < floorPrice) {
         sugerowana = floorPrice;
-        opis += ` Ograniczono do Floor Price (${floorPrice.toFixed(2)} ${produkt.waluta}), żeby nie zejść poniżej minimalnej marży.`;
+        opis += OPISY_REGUL.floor[J](floorPrice.toFixed(2), produkt.waluta);
     }
     return { sugerowana_cena: sugerowana, uzasadnienie: opis };
 }
@@ -4857,18 +4982,18 @@ async function poprosAIOSugestieJednegoProduktu(produkt, jezyk) {
     const floorPrice = (twojaCena * (procentFloor / 100)).toFixed(2);
     const jezykOpis = nazwaJezyka(jezyk);
 
-    const prompt = `Jesteś doświadczonym analitykiem cenowym e-commerce. Oceń poniższy produkt i zaproponuj sugerowaną cenę sprzedaży.
+    const prompt = `You are an experienced e-commerce pricing analyst. Evaluate the product below and recommend a selling price.
 
-Dane produktu:
-- Nazwa: ${produkt.nazwa}
-- Twoja obecna cena: ${twojaCena} ${produkt.waluta}
-- Cena konkurencji: ${cenaKonkurencji !== null ? cenaKonkurencji + ' ' + produkt.waluta : 'brak danych'}
-- Minimalna akceptowalna cena (floor price, nie schodzić poniżej): ${floorPrice} ${produkt.waluta}
+Product data:
+- Name: ${produkt.nazwa}
+- Your current price: ${twojaCena} ${produkt.waluta}
+- Competitor price: ${cenaKonkurencji !== null ? cenaKonkurencji + ' ' + produkt.waluta : 'no data available'}
+- Minimum acceptable price (floor price, never go below): ${floorPrice} ${produkt.waluta}
 
-Zaproponuj sugerowaną cenę sprzedaży (liczba, w tej samej walucie, nie niższa niż floor price) i napisz bardzo krótkie (maksymalnie 1-2 krótkie zdania, do 200 znaków) uzasadnienie biznesowe tej decyzji NAPISANE W JĘZYKU: ${jezykOpis}.
+Recommend a selling price (a number, in the same currency, not lower than the floor price) and write a very short business rationale (at most 1-2 short sentences, up to 200 characters) WRITTEN IN: ${jezykOpis}. If competitor data is missing, say so briefly and recommend keeping the current price.
 
-Odpowiedz WYŁĄCZNIE w formacie JSON, bez żadnego dodatkowego tekstu przed ani po:
-{"sugerowana_cena": liczba, "uzasadnienie": "tekst uzasadnienia w języku ${jezykOpis}"}`;
+Reply ONLY with JSON, with no text before or after it:
+{"sugerowana_cena": number, "uzasadnienie": "rationale text in ${jezykOpis}"}`;
 
     const wynik = await wywolajAnthropic(prompt, 800);
     if (typeof wynik.sugerowana_cena !== 'number' || !wynik.uzasadnienie) {
@@ -4888,18 +5013,18 @@ async function poprosAIOSugestieWsadowo(produkty, jezyk) {
         const cenaKonkurencji = p.cena_konkurencji ? parseFloat(p.cena_konkurencji) : null;
         const procentFloor = (p.floor_price_procent !== null && p.floor_price_procent !== undefined) ? p.floor_price_procent : 75;
         const floorPrice = (twojaCena * (procentFloor / 100)).toFixed(2);
-        return `${i + 1}. id=${p.id} | Nazwa: ${p.nazwa} | Twoja cena: ${twojaCena} ${p.waluta} | Cena konkurencji: ${cenaKonkurencji !== null ? cenaKonkurencji + ' ' + p.waluta : 'brak danych'} | Floor Price: ${floorPrice} ${p.waluta}`;
+        return `${i + 1}. id=${p.id} | Name: ${p.nazwa} | Your price: ${twojaCena} ${p.waluta} | Competitor price: ${cenaKonkurencji !== null ? cenaKonkurencji + ' ' + p.waluta : 'no data'} | Floor Price: ${floorPrice} ${p.waluta}`;
     }).join('\n');
 
-    const prompt = `Jesteś doświadczonym analitykiem cenowym e-commerce. Oceń KAŻDY z poniższych produktów osobno i zaproponuj dla każdego sugerowaną cenę sprzedaży.
+    const prompt = `You are an experienced e-commerce pricing analyst. Evaluate EACH of the products below separately and recommend a selling price for each one.
 
-Produkty:
+Products:
 ${listaProduktow}
 
-Dla KAŻDEGO produktu zaproponuj sugerowaną cenę (liczba, nie niższa niż jego Floor Price) i krótkie (1-2 zdania) uzasadnienie NAPISANE W JĘZYKU: ${jezykOpis}.
+For EACH product recommend a selling price (a number, not lower than its Floor Price) and a short (1-2 sentence) business rationale WRITTEN IN: ${jezykOpis}. If competitor data is missing for a product, say so briefly and recommend keeping the current price.
 
-Odpowiedz WYŁĄCZNIE w formacie JSON - tablicą obiektów, bez żadnego dodatkowego tekstu przed ani po:
-[{"id": liczba, "sugerowana_cena": liczba, "uzasadnienie": "tekst"}, ...]`;
+Reply ONLY with JSON - an array of objects, with no text before or after it:
+[{"id": number, "sugerowana_cena": number, "uzasadnienie": "text"}, ...]`;
 
     const wynik = await wywolajAnthropic(prompt, 300 * produkty.length + 400);
     if (!Array.isArray(wynik)) throw new Error('Odpowiedź AI nie jest tablicą.');
@@ -4944,14 +5069,14 @@ async function wywolajAnthropic(prompt, maxTokens) {
 // jeden cel: potwierdzić, że cena faktycznie jest w oczekiwanej walucie -
 // jeśli nie jest pewien, ma zwrócić found:false zamiast zgadywać.
 async function sparsujCeneAI(tekstOferty, targetCountry, targetCurrency) {
-    const prompt = `Jesteś precyzyjnym parserem cen e-commerce dla rynku ${String(targetCountry).toUpperCase()}. Twój cel to wyciągnięcie ceny w walucie ${targetCurrency}.
+    const prompt = `You are a precise e-commerce price parser for the ${String(targetCountry).toUpperCase()} market. Your goal is to extract a price in ${targetCurrency}.
 
-ZASADY STRICT:
-- Wyciągaj cenę TYLKO wtedy, gdy zgadza się z walutą ${targetCurrency}.
-- Jeśli w dostarczonym tekście cena jest podana w innej walucie lub jej brakuje, zwróć null.
-- Zwróć wynik WYŁĄCZNIE w formacie JSON, bez żadnego dodatkowego tekstu przed ani po: {"price": liczba_lub_null, "currency": "${targetCurrency}", "found": true_lub_false}
+STRICT RULES:
+- Extract a price ONLY if it matches the currency ${targetCurrency}.
+- If the price in the supplied text is in another currency or is missing, return null.
+- Return the result ONLY as JSON, with no additional text before or after it: {"price": number_or_null, "currency": "${targetCurrency}", "found": true_or_false}
 
-Tekst do przeanalizowania: "${tekstOferty}"`;
+Text to analyse: "${tekstOferty}"`;
 
     try {
         const wynik = await wywolajAnthropic(prompt, 200);
@@ -4982,14 +5107,14 @@ async function parsujCeneZHtmlAI(html, targetCountry, targetCurrency) {
 
     if (!tekstWidoczny) return { price: null, currency: targetCurrency, found: false };
 
-    const prompt = `Jesteś precyzyjnym parserem danych e-commerce dla rynku ${String(targetCountry).toUpperCase()} i waluty ${targetCurrency}.
+    const prompt = `You are a precise e-commerce data parser for the ${String(targetCountry).toUpperCase()} market and the ${targetCurrency} currency.
 
-ZASADY STRICT:
-1. Wyciągaj aktualną cenę produktu TYLKO wtedy, gdy zgadza się z walutą ${targetCurrency}.
-2. Jeśli cena jest w innej walucie, brakuje jej, albo masz jakiekolwiek wątpliwości, zwróć null. NIGDY nie zgaduj, nie szacuj i nie przeliczaj walut na własną rękę.
-3. Zwróć wynik WYŁĄCZNIE w formacie JSON, bez żadnego tekstu przed ani po: {"price": liczba_lub_null, "currency": "${targetCurrency}", "found": true_lub_false}
+STRICT RULES:
+1. Extract the product's current price ONLY if it matches the currency ${targetCurrency}.
+2. If the price is in another currency, is missing, or you have any doubt, return null. NEVER guess, estimate or convert currencies yourself.
+3. Return the result ONLY as JSON, with no text before or after it: {"price": number_or_null, "currency": "${targetCurrency}", "found": true_or_false}
 
-Fragment treści strony do przeanalizowania:
+Page content excerpt to analyse:
 """
 ${tekstWidoczny}
 """`;
@@ -5040,10 +5165,10 @@ FUNKCJE APLIKACJI:
 - Eksport CSV, wyszukiwanie, filtrowanie, sortowanie tabeli produktów.
 
 ZASADY ODPOWIADANIA:
-- Odpowiadaj krótko, konkretnie, po polsku (chyba że użytkownik pisze w innym języku - wtedy odpowiedz w jego języku).
-- Jeśli pytanie dotyczy czegoś spoza tej aplikacji, uprzejmie powiedz że możesz pomóc tylko z PriceAI Cloud.
-- Jeśli nie wiesz jak coś rozwiązać, zasugeruj kontakt z prawdziwym wsparciem.
-- Nigdy nie zmyślaj funkcji, których nie ma na powyższej liście.`;
+- Answer briefly and concretely, in the language the user writes in (default: English).
+- If the question is about something outside this application, politely say you can only help with PriceAI Cloud.
+- If you do not know how to solve something, suggest contacting real support.
+- Never invent features that are not on the list above.`;
 
 app.post('/api/asystent', wymagajSesji, limitAsystenta, async (req, res) => {
     if (!ANTHROPIC_API_KEY) {
@@ -5055,15 +5180,15 @@ app.post('/api/asystent', wymagajSesji, limitAsystenta, async (req, res) => {
     }
 
     const kontekstHistorii = Array.isArray(historia)
-        ? historia.slice(-6).map(h => `${h.rola === 'user' ? 'Użytkownik' : 'Asystent'}: ${h.tresc}`).join('\n')
+        ? historia.slice(-6).map(h => `${h.rola === 'user' ? 'User' : 'Assistant'}: ${h.tresc}`).join('\n')
         : '';
 
     const prompt = `${WIEDZA_O_APLIKACJI}
 
-${kontekstHistorii ? `Wcześniejsza rozmowa:\n${kontekstHistorii}\n` : ''}
-Pytanie użytkownika: ${pytanie.trim()}
+${kontekstHistorii ? `Previous conversation:\n${kontekstHistorii}\n` : ''}
+User question: ${pytanie.trim()}
 
-Odpowiedz krótko i konkretnie (maks. 4-5 zdań), bez formatowania markdown.`;
+Answer briefly and concretely (max 4-5 sentences), without markdown formatting.`;
 
     try {
         const odpowiedz = await wywolajAnthropicTekst(prompt, 400);
@@ -5093,7 +5218,7 @@ function sprawdzTokenyAI(req, res, next) {
 
 app.post('/api/ai-sugestia/:id', wymagajSesji, limitAI, sprawdzDziennyLimit, async (req, res) => {
     const { id } = req.params;
-    const jezyk = (req.body && req.body.jezyk) || 'pl';
+    const jezyk = (req.body && req.body.jezyk) || jezykZZadania(req);
     const userId = req.session.userId;
 
     let produkt;
@@ -5115,7 +5240,7 @@ app.post('/api/ai-sugestia/:id', wymagajSesji, limitAI, sprawdzDziennyLimit, asy
     const trybCenowy = konfiguracja?.tryb_cenowy || 'AI';
 
     if (trybCenowy !== 'AI') {
-        const wynikReguly = obliczCeneRegulowa(produktZDostosowanaCenaKonkurencji(produkt, konfiguracja), trybCenowy, konfiguracja?.wartosc_reguly, konfiguracja);
+        const wynikReguly = obliczCeneRegulowa(produktZDostosowanaCenaKonkurencji(produkt, konfiguracja), trybCenowy, konfiguracja?.wartosc_reguly, konfiguracja, jezyk);
         if (!wynikReguly) {
             return res.status(400).json({ success: false, error: 'Nie można policzyć ceny regułą - brak znanej ceny konkurencji dla tego produktu. Pobierz/dodaj cenę konkurencji albo przełącz się na tryb AI w konfiguracji.' });
         }
@@ -5171,7 +5296,7 @@ app.post('/api/ai-sugestia/:id', wymagajSesji, limitAI, sprawdzDziennyLimit, asy
 // Endpoint WSADOWY - do 10 produktów w jednym zapytaniu do AI (oszczędność kosztów).
 app.post('/api/ai-sugestia-wsadowo', wymagajSesji, limitAI, sprawdzDziennyLimit, async (req, res) => {
     const ids = Array.isArray(req.body.ids) ? req.body.ids.slice(0, 10) : [];
-    const jezyk = req.body.jezyk || 'pl';
+    const jezyk = req.body.jezyk || jezykZZadania(req);
     const userId = req.session.userId;
 
     if (ids.length === 0) return res.status(400).json({ success: false, error: 'Nie wybrano żadnych produktów.' });
@@ -5192,7 +5317,7 @@ app.post('/api/ai-sugestia-wsadowo', wymagajSesji, limitAI, sprawdzDziennyLimit,
         const wynikiKoncowe = [];
         const pominieto = [];
         for (const produkt of produkty) {
-            const wynikReguly = obliczCeneRegulowa(produktZDostosowanaCenaKonkurencji(produkt, konfiguracja), trybCenowy, konfiguracja?.wartosc_reguly, konfiguracja);
+            const wynikReguly = obliczCeneRegulowa(produktZDostosowanaCenaKonkurencji(produkt, konfiguracja), trybCenowy, konfiguracja?.wartosc_reguly, konfiguracja, jezyk);
             if (!wynikReguly) { pominieto.push(produkt.nazwa); continue; }
             const cenaStr = wynikReguly.sugerowana_cena.toFixed(2);
             await dbRunAsync(
@@ -5309,12 +5434,13 @@ app.get('/api/zamowienia', wymagajSesji, (req, res) => {
     });
 });
 
-app.post('/api/zamowienia', wymagajSesji, (req, res) => {
+app.post('/api/zamowienia', wymagajSesji, async (req, res) => {
     const { numer, klient, wartosc, waluta, status } = req.body;
     if (!numer || !klient || !wartosc) return res.status(400).json({ success: false, error: 'Podaj numer zamówienia, klienta i wartość.' });
+    const konfWal = await dbGetAsync(`SELECT waluta FROM konfiguracja WHERE user_id = ?`, [req.session.userId]).catch(() => null);
     db.run(
         `INSERT INTO zamowienia (user_id, numer, klient, data, wartosc, waluta, status) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [req.session.userId, numer, klient, new Date().toLocaleString('pl-PL'), wartosc, waluta || 'PLN', status || 'Nowe'],
+        [req.session.userId, numer, klient, new Date().toLocaleString('pl-PL'), wartosc, walutaZWyboru(waluta, konfWal && konfWal.waluta), status || 'Nowe'],
         function (err) {
             if (err) return res.status(500).json({ success: false, error: 'Błąd zapisu zamówienia.' });
             res.json({ success: true, id: this.lastID });
@@ -5402,6 +5528,7 @@ async function obslugaAutomatycznegoUzytkownika(userId, przebiegId) {
         konfiguracja = await dbGetAsync(`SELECT tryb_cenowy, wartosc_reguly, ceny_zawieraja_vat, stawka_vat, floor_price_procent FROM konfiguracja WHERE user_id = ?`, [userId]);
     } catch (e) { await aktualizujPrzebieg(przebiegId, { status: 'blad', blad: 'Błąd odczytu konfiguracji.', zakonczono: new Date().toISOString() }); return; }
     const trybCenowy = konfiguracja?.tryb_cenowy || 'AI';
+    const jezykUz = await jezykUzytkownika(userId);
 
     let produkty;
     try {
@@ -5503,7 +5630,7 @@ async function obslugaAutomatycznegoUzytkownika(userId, przebiegId) {
         let wymagaUwagiReg = 0;
         let policzonoReg = 0;
         for (const p of produkty) {
-            const wynikReguly = obliczCeneRegulowa(produktZDostosowanaCenaKonkurencji(p, konfiguracja), trybCenowy, konfiguracja?.wartosc_reguly, konfiguracja);
+            const wynikReguly = obliczCeneRegulowa(produktZDostosowanaCenaKonkurencji(p, konfiguracja), trybCenowy, konfiguracja?.wartosc_reguly, konfiguracja, jezykUz);
             if (wynikReguly) {
                 const cenaStr = wynikReguly.sugerowana_cena.toFixed(2);
                 // Zawsze zapisujemy SUGESTIĘ (do wglądu w panelu), ale jeśli
@@ -5603,7 +5730,7 @@ async function obslugaAutomatycznegoUzytkownika(userId, przebiegId) {
 
     try {
         const doAnalizyDostosowane = doAnalizy.map(p => produktZDostosowanaCenaKonkurencji(p, konfiguracja));
-        const wynikiAI = await poprosAIOSugestieWsadowo(doAnalizyDostosowane, 'pl');
+        const wynikiAI = await poprosAIOSugestieWsadowo(doAnalizyDostosowane, jezykUz);
         let zuzytychTokenow = 0;
 
         for (const w of wynikiAI) {
@@ -5753,20 +5880,21 @@ async function zastosujAutoCeneProduktu(produktId) {
     const p = await dbGetAsync(`SELECT * FROM globalne_produkty WHERE id = ?`, [produktId]);
     if (!p || !p.auto_pricing || !p.cena_konkurencji) return null;
     const userId = p.user_id;
-    const konf = await dbGetAsync(`SELECT tryb_cenowy, wartosc_reguly, ceny_zawieraja_vat, stawka_vat, floor_price_procent, daily_auto_sync FROM konfiguracja WHERE user_id = ?`, [userId]);
+    const konf = await dbGetAsync(`SELECT tryb_cenowy, wartosc_reguly, ceny_zawieraja_vat, stawka_vat, floor_price_procent, daily_auto_sync, jezyk FROM konfiguracja WHERE user_id = ?`, [userId]);
     if (!konf || !konf.daily_auto_sync) return null;
     if (p.ostatnia_auto_zmiana_ceny && (Date.now() - new Date(p.ostatnia_auto_zmiana_ceny).getTime()) < AUTO_ZMIANA_MIN_GODZIN * 3600 * 1000) return null;
 
     let nowaCena, uzasadnienie, zrodlo;
+    const jezykUz = konf.jezyk || 'en';
     if ((konf.tryb_cenowy || 'AI') !== 'AI') {
-        const w = obliczCeneRegulowa(produktZDostosowanaCenaKonkurencji(p, konf), konf.tryb_cenowy, konf.wartosc_reguly, konf);
+        const w = obliczCeneRegulowa(produktZDostosowanaCenaKonkurencji(p, konf), konf.tryb_cenowy, konf.wartosc_reguly, konf, jezykUz);
         if (!w) return null;
         nowaCena = w.sugerowana_cena; uzasadnienie = w.uzasadnienie; zrodlo = 'Monitoring automatyczny (reguła)';
     } else {
         if (!ANTHROPIC_API_KEY) return null;
         const lim = await dbGetAsync(`SELECT tokeny_ai FROM limity_uzytkownika WHERE user_id = ?`, [userId]);
         if (!lim || lim.tokeny_ai <= 0) return null;
-        const wyniki = await poprosAIOSugestieWsadowo([produktZDostosowanaCenaKonkurencji(p, konf)], 'pl');
+        const wyniki = await poprosAIOSugestieWsadowo([produktZDostosowanaCenaKonkurencji(p, konf)], jezykUz);
         const w = (wyniki || []).find(x => x.id === p.id);
         if (!w || typeof w.sugerowana_cena !== 'number') return null;
         await dbRunAsync(`UPDATE limity_uzytkownika SET tokeny_ai = tokeny_ai - 1 WHERE user_id = ?`, [userId]);
